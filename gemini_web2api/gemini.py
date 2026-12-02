@@ -426,10 +426,16 @@ def _apply_chat_persistence_flags(inner: list) -> None:
         inner[41] = [2]
 
 
+def _format_file_ref(ref) -> list:
+    if isinstance(ref, (tuple, list)) and len(ref) >= 2:
+        return [[ref[0], 1], ref[1] or "image.png"]
+    return [[ref, 1], "image.png"]
+
+
 def _build_payload(prompt: str, model_id: int, think_mode: int, file_refs: list = None, extra_fields: dict = None) -> str:
     inner = [None] * 102
     if file_refs:
-        refs = [[None, None, ref] for ref in file_refs]
+        refs = [_format_file_ref(ref) for ref in file_refs]
         inner[0] = [prompt, 0, None, refs, None, None, 0]
     else:
         inner[0] = [prompt, 0, None, None, None, None, 0]
@@ -492,6 +498,7 @@ def clean_text(text: str, strip: bool = True) -> str:
         '', text, flags=re.DOTALL
     )
     text = re.sub(r'http://googleusercontent\.com/card_content/\d+\n?', '', text)
+    text = re.sub(r'\[cite_start\]|\[cite:\s*[\d,\s-]+\]', '', text)
     return text.strip() if strip else text
 
 
@@ -584,7 +591,7 @@ def _is_timeout_error(err: BaseException) -> bool:
 
 def extract_response_text(raw: str) -> str:
     """Parse full response to get final text."""
-    bard_err = re.search(r'BardErrorInfo\s*\[(\d+)\]', raw)
+    bard_err = re.search(r'BardErrorInfo["\s,]*\[(\d+)\]', raw)
     if bard_err:
         raise RuntimeError(f"Gemini upstream rejected request: BardErrorInfo [{bard_err.group(1)}]")
     last_text = ""
@@ -722,7 +729,7 @@ def generate_stream(prompt: str, model_id: int, think_mode: int, file_refs: list
                 for chunk in resp.iter_text():
                     buf += chunk
                     if "BardErrorInfo" in buf:
-                        bard_err = re.search(r'BardErrorInfo\s*\[(\d+)\]', buf)
+                        bard_err = re.search(r'BardErrorInfo["\s,]*\[(\d+)\]', buf)
                         if bard_err:
                             if not yielded_any and has_ticket:
                                 raise _TicketRejectedError(f"BardErrorInfo [{bard_err.group(1)}]")

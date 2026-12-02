@@ -588,10 +588,16 @@ def upload_images(images: list) -> list:
 
 # ─── Gemini Protocol ─────────────────────────────────────────────────────────
 
+def _format_file_ref(ref) -> list:
+    if isinstance(ref, (tuple, list)) and len(ref) >= 2:
+        return [[ref[0], 1], ref[1] or "image.png"]
+    return [[ref, 1], "image.png"]
+
+
 def _build_inner_array(prompt: str, model_id: int, think_mode: int, file_refs: list = None, extra_fields: dict = None) -> list:
     inner = [None] * 102
     if file_refs:
-        refs = [[None, None, ref] for ref in file_refs]
+        refs = [_format_file_ref(ref) for ref in file_refs]
         inner[0] = [prompt, 0, None, refs, None, None, 0]
     else:
         inner[0] = [prompt, 0, None, None, None, None, 0]
@@ -694,8 +700,12 @@ def gemini_stream_generate(prompt: str, model_id: int, think_mode: int, file_ref
                 resp = urllib.request.urlopen(req, context=ctx, timeout=req_timeout)
             raw = resp.read().decode("utf-8", errors="replace")
             if has_ticket:
-                bard_err = re.search(r'BardErrorInfo\s*\[(\d+)\]', raw)
-                if bard_err or _is_canned_error(extract_response_text(raw)):
+                bard_err = re.search(r'BardErrorInfo["\s,]*\[(\d+)\]', raw)
+                if bard_err:
+                    extra_fields = _strip_ticket(extra_fields)
+                    log("Model ticket rejected upstream; falling back without X-Goog-Ext-525001261-Jspb header")
+                    continue
+                if _is_canned_error(extract_response_text(raw)):
                     extra_fields = _strip_ticket(extra_fields)
                     log("Model ticket rejected upstream; falling back without X-Goog-Ext-525001261-Jspb header")
                     continue
@@ -807,7 +817,7 @@ def gemini_stream_generate_iter(prompt: str, model_id: int, think_mode: int, fil
                 for chunk in resp.iter_text():
                     buf += chunk
                     if "BardErrorInfo" in buf:
-                        m = re.search(r'BardErrorInfo\s*\[(\d+)\]', buf)
+                        m = re.search(r'BardErrorInfo["\s,]*\[(\d+)\]', buf)
                         if m:
                             if not yielded_any and has_ticket:
                                 raise _TicketRejectedError(f"BardErrorInfo [{m.group(1)}]")
@@ -879,6 +889,7 @@ def clean_gemini_text(text: str, strip: bool = True) -> str:
         r'```(?:python|javascript|text)\?code_(?:reference|stdout)&code_event_index=\d+\n.*?```\n?',
         '', text, flags=re.DOTALL
     )
+    text = re.sub(r'\[cite_start\]|\[cite:\s*[\d,\s-]+\]', '', text)
     return text.strip() if strip else text
 
 
@@ -949,7 +960,7 @@ def _is_timeout_error(err: BaseException) -> bool:
 def extract_response_text(raw: str) -> str:
     """Parse StreamGenerate response to extract final text."""
     import re as _re
-    bard_err = _re.search(r'BardErrorInfo\s*\[(\d+)\]', raw)
+    bard_err = _re.search(r'BardErrorInfo["\s,]*\[(\d+)\]', raw)
     if bard_err:
         raise RuntimeError(f"Gemini upstream rejected request: BardErrorInfo [{bard_err.group(1)}]")
     texts = []

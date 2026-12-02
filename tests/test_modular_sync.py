@@ -77,7 +77,21 @@ class PayloadPersistenceTests(unittest.TestCase):
         inner = _decode_payload(_build_payload("describe", 1, 4, ["/uploaded/image-ref"]))
 
         self.assertEqual(inner[0][0], "describe")
-        self.assertEqual(inner[0][3], [[None, None, "/uploaded/image-ref"]])
+        self.assertEqual(inner[0][3], [[["/uploaded/image-ref", 1], "image.png"]])
+
+        single_inner = single_file._build_inner_array("describe", 1, 4, ["/uploaded/image-ref"])
+        self.assertEqual(single_inner[0][0], "describe")
+        self.assertEqual(single_inner[0][3], [[["/uploaded/image-ref", 1], "image.png"]])
+
+    def test_extract_response_text_detects_quoted_bard_error_info_and_strips_citations(self):
+        from gemini_web2api.gemini import extract_response_text, clean_text
+        raw_err = ')]}\'\n\n121\n[["wrb.fr",null,null,null,null,[3,null,[["type.googleapis.com/assistant.boq.bard.application.BardErrorInfo",[1003]]]]]]\n'
+        with self.assertRaisesRegex(RuntimeError, r"BardErrorInfo \[1003\]"):
+            extract_response_text(raw_err)
+        with self.assertRaisesRegex(RuntimeError, r"BardErrorInfo \[1003\]"):
+            single_file.extract_response_text(raw_err)
+        self.assertEqual(clean_text("Penulis, Budi[cite: 1];"), "Penulis, Budi;")
+        self.assertEqual(single_file.clean_gemini_text("Penulis, Budi[cite: 1, 2];"), "Penulis, Budi;")
 
     def test_ticketed_payload_sets_turn_zero_and_thinking_wire(self):
         _, mode, think, _, extra = resolve_model("gemini-4-neon-high")
